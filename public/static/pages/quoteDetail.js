@@ -1058,7 +1058,7 @@ function buildQuotePdfHtml(q, docType, invoiceData) {
       ${siteAddress ? `<div style="grid-column:1/-1;"><span style="font-weight:700;">${L.siteAddress}</span>${esc(siteAddress)}</div>` : ''}
     </div>
 
-    <div style="text-align:center;font-weight:700;font-size:12px;letter-spacing:1px;color:#1f2937;margin-top:6px;padding-bottom:3px;border-bottom:2px solid ${headerColor};">${sectionTitle}</div>`
+    <div style="text-align:center;font-weight:700;font-size:12px;letter-spacing:1px;color:#1f2937;margin-top:30px;padding-bottom:3px;border-bottom:2px solid ${headerColor};">${sectionTitle}</div>`
 
   // ---- Summary 頁：報價單顯示各分類滙總（仿照參考報價單 SUMMARY 頁）；
   // 發票僅顯示此張發票專屬的金額與備註，不套用報價單全額/合併備註（支援分期收款） ----
