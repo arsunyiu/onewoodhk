@@ -1169,13 +1169,13 @@ function buildQuotePdfHtml(q, docType, invoiceData) {
     <table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:11px;">
       <thead>
         <tr style="background:${tableHeadColor};color:#fff;">
-          <th style="padding:0px 4px 10px 4px;line-height:1;text-align:center;font-weight:600;width:22px;">${L.noCol}</th>
-          <th style="padding:0px 4px 10px 4px;line-height:1;text-align:center;font-weight:600;width:70px;">${L.locationCol}</th>
-          <th style="padding:0px 4px 10px 4px;line-height:1;text-align:center;font-weight:600;">${L.descCol}</th>
-          <th style="padding:0px 4px 10px 4px;line-height:1;text-align:center;font-weight:600;width:40px;">${L.qtyCol}</th>
-          <th style="padding:0px 4px 10px 4px;line-height:1;text-align:center;font-weight:600;width:40px;">${L.unitCol}</th>
-          <th style="padding:0px 4px 10px 4px;line-height:1;text-align:center;font-weight:600;width:60px;">${L.priceCol}</th>
-          <th style="padding:0px 4px 10px 4px;line-height:1;text-align:center;font-weight:600;width:72px;">${L.subtotalCol}</th>
+          <th style="padding:6px 4px 6px 4px;line-height:1.2;text-align:center;font-weight:600;width:22px;">${L.noCol}</th>
+          <th style="padding:6px 4px 6px 4px;line-height:1.2;text-align:center;font-weight:600;width:70px;">${L.locationCol}</th>
+          <th style="padding:6px 4px 6px 4px;line-height:1.2;text-align:center;font-weight:600;">${L.descCol}</th>
+          <th style="padding:6px 4px 6px 4px;line-height:1.2;text-align:center;font-weight:600;width:40px;">${L.qtyCol}</th>
+          <th style="padding:6px 4px 6px 4px;line-height:1.2;text-align:center;font-weight:600;width:40px;">${L.unitCol}</th>
+          <th style="padding:6px 4px 6px 4px;line-height:1.2;text-align:center;font-weight:600;width:60px;">${L.priceCol}</th>
+          <th style="padding:6px 4px 6px 4px;line-height:1.2;text-align:center;font-weight:600;width:72px;">${L.subtotalCol}</th>
         </tr>
       </thead>
       <tbody>${itemRows}</tbody>
