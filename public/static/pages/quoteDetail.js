@@ -227,7 +227,18 @@ function renderQuoteDetail(q) {
                   <input id="qd-invoice-date-input" type="date" class="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-sm focus:ring-2 focus:ring-primary-500 outline-none" value="${new Date().toISOString().slice(0, 10)}" />
                 </div>
               </div>
-              <p class="text-[11px] text-gray-400">報價總額 <span class="font-semibold text-gray-600">${Fmt.currency(q.total_amount, q.currency)}</span> 會自動帶入，只需填寫各期所佔百分比，系統將自動計算金額並產生對應張數的發票（各自獨立編號）</p>
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] text-gray-400">計算方式</span>
+                <div class="inline-flex rounded-lg border border-gray-200 overflow-hidden">
+                  <button type="button" id="qd-invoice-mode-percent" class="qd-invoice-mode-btn text-xs px-3 py-1.5" data-mode="percent">
+                    <i class="fas fa-percent mr-1"></i>按比例
+                  </button>
+                  <button type="button" id="qd-invoice-mode-amount" class="qd-invoice-mode-btn text-xs px-3 py-1.5 border-l border-gray-200" data-mode="amount">
+                    <i class="fas fa-dollar-sign mr-1"></i>按金額
+                  </button>
+                </div>
+              </div>
+              <p class="text-[11px] text-gray-400">報價總額 <span class="font-semibold text-gray-600">${Fmt.currency(q.total_amount, q.currency)}</span> 會自動帶入。<span id="qd-invoice-mode-hint">選「按比例」填各期百分比，系統自動換算金額</span>，並產生對應張數的發票（各自獨立編號）</p>
               <div id="qd-invoice-installment-rows" class="space-y-2"></div>
               <div id="qd-invoice-installment-check" class="text-[11px] text-gray-500"></div>
               <div class="flex justify-end gap-2">
@@ -386,6 +397,10 @@ function bindQuoteDetailEvents(q) {
     installmentCountInput.addEventListener('input', () => renderInstallmentRows(q))
     installmentCountInput.addEventListener('change', () => renderInstallmentRows(q))
   }
+  // 「按比例 / 按金額」計算方式切換
+  document.querySelectorAll('.qd-invoice-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setInvoiceInputMode(btn.dataset.mode, q))
+  })
 
   const fileInput = document.getElementById('qd-attachment-input')
   if (fileInput) {
@@ -548,6 +563,37 @@ async function deleteQuoteAttachment(quoteId, attId) {
 // ============================================================
 let QuoteInvoicesCache = []
 
+// 發票分期輸入模式：'percent' = 按比例（填百分比，自動換算金額）、
+// 'amount' = 按金額（直接填金額，自動換算百分比）。兩種模式資料互通，
+// 切換時會以目前已填的值換算成另一種單位，不會清空使用者輸入。
+let InvoiceInputMode = 'percent'
+
+function setInvoiceInputMode(mode, q) {
+  if (mode !== 'percent' && mode !== 'amount') return
+  if (InvoiceInputMode === mode) return
+  InvoiceInputMode = mode
+  syncInvoiceModeButtons()
+  renderInstallmentRows(q, true)
+}
+
+// 依目前模式更新切換鈕的選取樣式與說明文字
+function syncInvoiceModeButtons() {
+  document.querySelectorAll('.qd-invoice-mode-btn').forEach((btn) => {
+    const active = btn.dataset.mode === InvoiceInputMode
+    btn.classList.toggle('bg-primary-600', active)
+    btn.classList.toggle('text-white', active)
+    btn.classList.toggle('font-medium', active)
+    btn.classList.toggle('bg-white', !active)
+    btn.classList.toggle('text-gray-500', !active)
+  })
+  const hint = document.getElementById('qd-invoice-mode-hint')
+  if (hint) {
+    hint.textContent = InvoiceInputMode === 'percent'
+      ? '選「按比例」填各期百分比，系統自動換算金額'
+      : '選「按金額」直接填各期金額，系統自動換算百分比'
+  }
+}
+
 function toggleInvoiceAddForm(show, q) {
   const form = document.getElementById('qd-invoice-add-form')
   if (!form) return
@@ -555,6 +601,7 @@ function toggleInvoiceAddForm(show, q) {
   if (show) {
     const countInput = document.getElementById('qd-invoice-count-input')
     if (countInput) countInput.value = 1
+    syncInvoiceModeButtons()
     renderInstallmentRows(q)
   }
 }
@@ -572,9 +619,29 @@ function getRemainingPercent(q) {
   return Math.max(0, Math.round((100 - getInvoicedPercent(q)) * 100) / 100)
 }
 
-// 依目前「分幾期」輸入值重新產生每期的百分比/備註輸入列；
-// 若使用者先前已輸入過的列（依索引對應）會盡量保留原值，只有新增的列套用預設值
-function renderInstallmentRows(q) {
+// 尚餘未開發票的「金額」（按金額模式下的可分配上限）
+function getRemainingAmount(q) {
+  const totalAmount = Number(q.total_amount || 0)
+  const invoicedTotal = QuoteInvoicesCache.reduce((sum, inv) => sum + Number(inv.amount || 0), 0)
+  return Math.max(0, Math.round((totalAmount - invoicedTotal) * 100) / 100)
+}
+
+// 百分比 <-> 金額 換算小工具（統一四捨五入至小數2位，避免浮點誤差）
+function pctToAmount(q, pct) {
+  const totalAmount = Number(q.total_amount || 0)
+  return Math.round(totalAmount * (Number(pct) || 0)) / 100
+}
+function amountToPct(q, amount) {
+  const totalAmount = Number(q.total_amount || 0)
+  if (totalAmount <= 0) return 0
+  return Math.round(((Number(amount) || 0) / totalAmount) * 10000) / 100
+}
+
+// 依目前「分幾期」輸入值重新產生每期的輸入列。
+// 按比例模式顯示百分比輸入框（右側即時顯示換算金額）；
+// 按金額模式顯示金額輸入框（右側即時顯示換算百分比）。
+// keepValues=true 代表是「切換計算方式」觸發，會把已填的值換算成新單位帶過去。
+function renderInstallmentRows(q, keepValues) {
   const countInput = document.getElementById('qd-invoice-count-input')
   const rowsEl = document.getElementById('qd-invoice-installment-rows')
   if (!countInput || !rowsEl) return
@@ -583,56 +650,121 @@ function renderInstallmentRows(q) {
   if (count > 12) count = 12
   countInput.value = count
 
-  const existingRows = Array.from(rowsEl.querySelectorAll('.qd-installment-row')).map((row) => ({
-    percent: row.querySelector('.qd-installment-percent').value,
-    remark: row.querySelector('.qd-installment-remark').value
-  }))
+  // 讀取現有列的值。切換模式時，舊列可能是另一種單位的輸入框，
+  // 一律先正規化成「百分比」這個共同基準，再依新模式換算回去。
+  const existingRows = Array.from(rowsEl.querySelectorAll('.qd-installment-row')).map((row) => {
+    const pctInput = row.querySelector('.qd-installment-percent')
+    const amtInput = row.querySelector('.qd-installment-amount-input')
+    const pct = pctInput
+      ? (Number(pctInput.value) || 0)
+      : amountToPct(q, amtInput ? amtInput.value : 0)
+    return { pct, remark: row.querySelector('.qd-installment-remark').value }
+  })
 
+  const isAmountMode = InvoiceInputMode === 'amount'
   const remainingPercent = getRemainingPercent(q)
-  const evenSplit = Math.round((remainingPercent / count) * 100) / 100
+  const remainingAmount = getRemainingAmount(q)
+  const evenSplitPct = Math.round((remainingPercent / count) * 100) / 100
+  const evenSplitAmt = Math.round((remainingAmount / count) * 100) / 100
 
   const rowsHtml = []
   for (let i = 0; i < count; i++) {
-    const existing = existingRows[i]
-    const defaultPercent = existing ? existing.percent : (count === 1 ? remainingPercent : evenSplit)
+    const existing = existingRows[i] || null
     const defaultRemark = existing
       ? existing.remark
       : (count > 1 && i === 0 ? '訂金 Deposit' : (count > 1 && i === count - 1 ? '尾款 Final payment' : ''))
-    rowsHtml.push(`
-    <div class="qd-installment-row flex items-center gap-2" data-idx="${i}">
-      <span class="text-xs text-gray-400 w-10 shrink-0">第${i + 1}期</span>
+
+    let inputHtml
+    if (isAmountMode) {
+      const defaultAmount = existing
+        ? pctToAmount(q, existing.pct).toFixed(2)
+        : (count === 1 ? remainingAmount : evenSplitAmt).toFixed(2)
+      inputHtml = `
+      <div class="relative shrink-0">
+        <span class="absolute left-2 top-1.5 text-xs text-gray-400 pointer-events-none">$</span>
+        <input type="number" step="0.01" min="0" value="${defaultAmount}" class="qd-installment-amount-input w-32 border border-gray-200 rounded-lg pl-5 pr-2 py-1.5 text-sm text-right focus:ring-2 focus:ring-primary-500 outline-none" />
+      </div>
+      <span class="qd-installment-converted text-xs text-gray-500 w-28 text-right shrink-0">-</span>`
+    } else {
+      const defaultPercent = existing
+        ? existing.pct
+        : (count === 1 ? remainingPercent : evenSplitPct)
+      inputHtml = `
       <div class="relative shrink-0">
         <input type="number" step="0.01" min="0" max="100" value="${defaultPercent}" class="qd-installment-percent w-20 border border-gray-200 rounded-lg pl-2 pr-5 py-1.5 text-sm text-right focus:ring-2 focus:ring-primary-500 outline-none" />
         <span class="absolute right-2 top-1.5 text-xs text-gray-400 pointer-events-none">%</span>
       </div>
-      <span class="qd-installment-amount text-xs text-gray-500 w-28 text-right shrink-0">-</span>
+      <span class="qd-installment-converted text-xs text-gray-500 w-28 text-right shrink-0">-</span>`
+    }
+
+    rowsHtml.push(`
+    <div class="qd-installment-row flex items-center gap-2" data-idx="${i}">
+      <span class="text-xs text-gray-400 w-10 shrink-0">第${i + 1}期</span>
+      ${inputHtml}
       <input type="text" placeholder="備註（如：訂金）" value="${Fmt.escapeHtml(defaultRemark)}" class="qd-installment-remark flex-1 min-w-0 border border-gray-200 rounded-lg px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary-500 outline-none" />
     </div>`)
   }
   rowsEl.innerHTML = rowsHtml.join('')
 
-  rowsEl.querySelectorAll('.qd-installment-percent').forEach((input) => {
+  rowsEl.querySelectorAll('.qd-installment-percent, .qd-installment-amount-input').forEach((input) => {
     input.addEventListener('input', () => updateInstallmentCheck(q))
   })
   updateInstallmentCheck(q)
 }
 
-// 即時顯示每期換算後的金額，以及目前所有期數百分比加總是否剛好等於「尚餘」百分比
+// 讀取目前各期的金額與百分比（不論使用者是用哪一種模式輸入，都回傳兩種值）
+function readInstallmentRows(q) {
+  const rowsEl = document.getElementById('qd-invoice-installment-rows')
+  if (!rowsEl) return []
+  return Array.from(rowsEl.querySelectorAll('.qd-installment-row')).map((row) => {
+    const pctInput = row.querySelector('.qd-installment-percent')
+    const amtInput = row.querySelector('.qd-installment-amount-input')
+    let pct, amount
+    if (amtInput) {
+      amount = Math.round((Number(amtInput.value) || 0) * 100) / 100
+      pct = amountToPct(q, amount)
+    } else {
+      pct = Number(pctInput ? pctInput.value : 0) || 0
+      amount = pctToAmount(q, pct)
+    }
+    return { pct, amount, remark: row.querySelector('.qd-installment-remark').value.trim() }
+  })
+}
+
+// 即時顯示每期換算後的另一種單位，以及合計是否剛好等於「尚餘」
 function updateInstallmentCheck(q) {
   const rowsEl = document.getElementById('qd-invoice-installment-rows')
   const checkEl = document.getElementById('qd-invoice-installment-check')
   if (!rowsEl || !checkEl) return
-  const totalAmount = Number(q.total_amount || 0)
+  const isAmountMode = InvoiceInputMode === 'amount'
   const rows = Array.from(rowsEl.querySelectorAll('.qd-installment-row'))
-  const percents = rows.map((row) => Number(row.querySelector('.qd-installment-percent').value) || 0)
+  const data = readInstallmentRows(q)
 
+  // 每列右側顯示「換算後」的另一種單位
   rows.forEach((row, idx) => {
-    const amountEl = row.querySelector('.qd-installment-amount')
-    const amt = Math.round(totalAmount * percents[idx]) / 100
-    if (amountEl) amountEl.textContent = Fmt.currency(amt, q.currency, 2)
+    const el = row.querySelector('.qd-installment-converted')
+    if (!el) return
+    el.textContent = isAmountMode
+      ? `${(data[idx].pct).toFixed(2)}%`
+      : Fmt.currency(data[idx].amount, q.currency, 2)
   })
 
-  const sumPct = Math.round(percents.reduce((s, p) => s + p, 0) * 100) / 100
+  if (isAmountMode) {
+    const sumAmt = Math.round(data.reduce((s, r) => s + r.amount, 0) * 100) / 100
+    const remainingAmount = getRemainingAmount(q)
+    const diff = Math.round((sumAmt - remainingAmount) * 100) / 100
+    const fc = (v) => Fmt.currency(v, q.currency, 2)
+    if (Math.abs(diff) < 0.01) {
+      checkEl.innerHTML = `<span class="text-green-600"><i class="fas fa-circle-check mr-1"></i>合計 ${fc(sumAmt)}，剛好等於尚餘 ${fc(remainingAmount)}</span>`
+    } else if (diff > 0) {
+      checkEl.innerHTML = `<span class="text-red-500"><i class="fas fa-triangle-exclamation mr-1"></i>合計 ${fc(sumAmt)}，超出尚餘 ${fc(remainingAmount)} 共 ${fc(diff)}</span>`
+    } else {
+      checkEl.innerHTML = `<span class="text-orange-500"><i class="fas fa-circle-info mr-1"></i>合計 ${fc(sumAmt)}，尚餘 ${fc(remainingAmount)}（還差 ${fc(-diff)} 未分配）</span>`
+    }
+    return
+  }
+
+  const sumPct = Math.round(data.reduce((s, r) => s + r.pct, 0) * 100) / 100
   const remainingPercent = getRemainingPercent(q)
   const diff = Math.round((sumPct - remainingPercent) * 100) / 100
   if (Math.abs(diff) < 0.01) {
@@ -706,32 +838,43 @@ function renderQuoteInvoicesList(q) {
   })
 }
 
-// 依「分幾期」+「每期百分比」批量產生發票：金額自動以報價單總額 x 百分比計算，
+// 依「分幾期」+「每期比例或金額」批量產生發票：
+// 按比例模式以報價單總額 x 百分比換算金額；按金額模式直接採用使用者輸入的金額。
 // 依序呼叫建立發票 API（後端已會自動編號 INV-{報價單號}-{序號}，故每張發票編號各自不同），
 // installment_total 自動帶入本批的期數，讓PDF顯示「第X期／共Y期」
 async function createQuoteInvoice(q) {
   const dateInput = document.getElementById('qd-invoice-date-input')
   const rowsEl = document.getElementById('qd-invoice-installment-rows')
   if (!rowsEl) return
-  const totalAmount = Number(q.total_amount || 0)
-  const rows = Array.from(rowsEl.querySelectorAll('.qd-installment-row')).map((row) => ({
-    percent: Number(row.querySelector('.qd-installment-percent').value) || 0,
-    remark: row.querySelector('.qd-installment-remark').value.trim()
-  }))
+  const isAmountMode = InvoiceInputMode === 'amount'
+  const rows = readInstallmentRows(q)
 
   if (!rows.length) {
     showToast('請至少設定一期', 'error')
     return
   }
-  if (rows.some((r) => !(r.percent > 0))) {
-    showToast('每期百分比必須大於 0', 'error')
-    return
-  }
-  const sumPct = Math.round(rows.reduce((s, r) => s + r.percent, 0) * 100) / 100
-  const remainingPercent = getRemainingPercent(q)
-  if (sumPct - remainingPercent > 0.01) {
-    showToast(`百分比合計 ${sumPct.toFixed(2)}% 超出尚餘 ${remainingPercent.toFixed(2)}%，請調整`, 'error')
-    return
+  if (isAmountMode) {
+    if (rows.some((r) => !(r.amount > 0))) {
+      showToast('每期金額必須大於 0', 'error')
+      return
+    }
+    const sumAmt = Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100
+    const remainingAmount = getRemainingAmount(q)
+    if (sumAmt - remainingAmount > 0.01) {
+      showToast(`金額合計 ${Fmt.currency(sumAmt, q.currency, 2)} 超出尚餘 ${Fmt.currency(remainingAmount, q.currency, 2)}，請調整`, 'error')
+      return
+    }
+  } else {
+    if (rows.some((r) => !(r.pct > 0))) {
+      showToast('每期百分比必須大於 0', 'error')
+      return
+    }
+    const sumPct = Math.round(rows.reduce((s, r) => s + r.pct, 0) * 100) / 100
+    const remainingPercent = getRemainingPercent(q)
+    if (sumPct - remainingPercent > 0.01) {
+      showToast(`百分比合計 ${sumPct.toFixed(2)}% 超出尚餘 ${remainingPercent.toFixed(2)}%，請調整`, 'error')
+      return
+    }
   }
 
   const installmentTotal = rows.length > 1 ? rows.length : undefined
@@ -741,7 +884,7 @@ async function createQuoteInvoice(q) {
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>產生中...' }
   try {
     for (const row of rows) {
-      const amount = Math.round(totalAmount * row.percent) / 100
+      const amount = row.amount
       await API.post(`/quotes/${q.id}/invoices`, {
         amount,
         issue_date: issueDate,
