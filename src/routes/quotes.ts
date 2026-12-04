@@ -41,6 +41,14 @@ async function generateQuoteNo(db: D1Database): Promise<string> {
 
 function calcTotals(items: any[], discountType: string, discountValue: number, taxRate: number) {
   const subtotal = items.reduce((sum, it) => {
+    // 文字註記項目：說明欄含 [[PN:...]] 標記者（如消防工程「(not included)」、
+    // 暫定金額「(By Others)」），價錢位置顯示該文字而非數字，
+    // 金額一律視為 0，不計入小計與總額（不需新增資料庫欄位）
+    if (/\[\[PN:.*?\]\]/.test(String(it.description || ''))) {
+      it.unit_price = 0
+      it.line_total = 0
+      return sum
+    }
     // 小計：優先採用前端傳來的值（使用者可能已手動調整覆寫），
     // 只有在未提供或非有效數值時才回退用「數量*單價*(1-折扣%)」公式自動計算
     const provided = Number(it.line_total)

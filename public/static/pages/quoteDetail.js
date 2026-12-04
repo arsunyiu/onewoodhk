@@ -25,6 +25,32 @@ const ACTION_ICONS = {
 
 let QuoteDetailData = null
 
+// ============================================================
+// 價錢位置文字註記（不新增資料庫欄位的作法）
+// ------------------------------------------------------------
+// 某些工程項目不報價，而是在單價/小計欄位顯示文字說明，例如
+// 消防工程「(not included)」、暫定金額「(By Others)」。
+// 作法：在該項目的「說明」欄位寫入標記 [[PN:文字]]（例如 [[PN:(not included)]]），
+// 顯示層（畫面/PDF）偵測到標記時：
+//   1. 單價、折扣欄留空，小計欄改顯示該文字
+//   2. 說明欄顯示時會自動移除標記本身，不會讓客戶看到 [[PN:...]]
+//   3. 金額一律視為 0，不計入分類小計與報價總額
+// 好處：沿用既有 description 欄位，完全不需變更資料庫結構，
+//      報價單表單照常編輯（標記就寫在說明欄內，存檔不會遺失）
+// ============================================================
+const PRICE_NOTE_RE = /\[\[PN:(.*?)\]\]/
+
+// 取出項目的價錢文字註記；沒有標記則回傳空字串
+function getItemPriceNote(it) {
+  const m = PRICE_NOTE_RE.exec(String((it && it.description) || ''))
+  return m ? (m[1] || '').trim() : ''
+}
+
+// 顯示用說明文字：移除 [[PN:...]] 標記後的乾淨內容
+function stripPriceNote(desc) {
+  return String(desc || '').replace(PRICE_NOTE_RE, '').trim()
+}
+
 // 依「工程分類」將報價/發票項目分組，並計算各組小計（順序依 PRODUCT_CATEGORIES 排列，
 // 未填分類的項目歸入「其他項目」置於最後），供頁面預覽及 PDF 匯出共用同一分組邏輯
 function groupQuoteItemsByCategory(items) {
@@ -39,7 +65,11 @@ function groupQuoteItemsByCategory(items) {
   return orderedKeys.map((category) => {
     const groupItems = groupMap.get(category)
     const subtotal = groupItems.reduce((sum, it) => sum + Number(it.line_total || 0), 0)
-    return { category, items: groupItems, subtotal }
+    // 整個分類都是「文字註記」項目（如消防工程 (not included)、暫定金額 (By Others)）時，
+    // 該分類在 Summary 滙總頁的金額位置改顯示此文字，而非 0
+    const notes = groupItems.map((it) => getItemPriceNote(it)).filter(Boolean)
+    const priceNote = notes.length === groupItems.length && notes.length ? notes[0] : ''
+    return { category, items: groupItems, subtotal, priceNote }
   })
 }
 
@@ -163,17 +193,17 @@ function renderQuoteDetail(q) {
                     <td class="py-2.5 text-gray-600 text-xs">${Fmt.escapeHtml(it.location || '-')}</td>
                     <td class="py-2.5">
                       <p class="text-gray-800">${Fmt.escapeHtml(it.item_name)}</p>
-                      ${it.description ? `<p class="text-xs text-gray-600">${Fmt.escapeHtml(it.description)}</p>` : ''}
+                      ${stripPriceNote(it.description) ? `<p class="text-xs text-gray-600">${Fmt.escapeHtml(stripPriceNote(it.description))}</p>` : ''}
                     </td>
                     <td class="py-2.5 text-right text-gray-600">${it.quantity}</td>
                     <td class="py-2.5 text-right text-gray-600">${Fmt.escapeHtml(it.unit)}</td>
-                    <td class="py-2.5 text-right text-gray-600">${Number(it.unit_price).toLocaleString()}</td>
-                    <td class="py-2.5 text-right text-gray-600">${it.discount_pct ? it.discount_pct + '%' : '-'}</td>
-                    <td class="py-2.5 text-right font-medium text-gray-800">${Number(it.line_total).toLocaleString()}</td>
+                    <td class="py-2.5 text-right text-gray-600">${getItemPriceNote(it) ? '' : Number(it.unit_price).toLocaleString()}</td>
+                    <td class="py-2.5 text-right text-gray-600">${getItemPriceNote(it) ? '' : (it.discount_pct ? it.discount_pct + '%' : '-')}</td>
+                    <td class="py-2.5 text-right font-medium ${getItemPriceNote(it) ? 'text-gray-500 italic' : 'text-gray-800'}">${getItemPriceNote(it) ? Fmt.escapeHtml(getItemPriceNote(it)) : Number(it.line_total).toLocaleString()}</td>
                   </tr>`}).join('')}
                   <tr class="border-b border-gray-100">
                     <td colspan="7" class="py-1.5 px-1 text-right text-xs text-gray-500">Sub-total 小計</td>
-                    <td class="py-1.5 text-right text-xs font-semibold text-gray-700">${group.subtotal.toLocaleString()}</td>
+                    <td class="py-1.5 text-right text-xs font-semibold ${group.priceNote ? 'text-gray-500 italic' : 'text-gray-700'}">${group.priceNote ? Fmt.escapeHtml(group.priceNote) : group.subtotal.toLocaleString()}</td>
                   </tr>`).join('')
                   })()}
                 </tbody>
@@ -1057,11 +1087,11 @@ function buildQuotePdfHtml(q, docType, invoiceData) {
     <tr class="pdf-row" style="border-bottom:1px solid #f0f0f0;">
       <td style="padding:3px 4px;color:#9ca3af;">${runningIdx}</td>
       <td style="padding:3px 4px;color:#4b5563;">${esc(tr(it.location) || '-')}</td>
-      <td style="padding:3px 4px;color:#1f2937;">${esc(tr(it.item_name))}${it.description ? `<div style="font-size:9px;color:#4b5563;margin-top:0px;">${esc(tr(it.description))}</div>` : ''}</td>
+      <td style="padding:3px 4px;color:#1f2937;">${esc(tr(it.item_name))}${stripPriceNote(it.description) ? `<div style="font-size:9px;color:#4b5563;margin-top:0px;">${esc(tr(stripPriceNote(it.description)))}</div>` : ''}</td>
       <td style="padding:3px 4px;text-align:right;color:#4b5563;">${it.quantity}</td>
       <td style="padding:3px 4px;text-align:right;color:#4b5563;">${esc(tr(it.unit))}</td>
-      <td style="padding:3px 4px;text-align:right;color:#4b5563;">${Number(it.unit_price).toLocaleString()}</td>
-      <td style="padding:3px 4px;text-align:right;font-weight:600;color:#1f2937;">${Number(it.line_total).toLocaleString()}</td>
+      <td style="padding:3px 4px;text-align:right;color:#4b5563;">${getItemPriceNote(it) ? '' : Number(it.unit_price).toLocaleString()}</td>
+      <td style="padding:3px 4px;text-align:right;font-weight:600;color:${getItemPriceNote(it) ? '#4b5563' : '#1f2937'};${getItemPriceNote(it) ? 'font-style:italic;white-space:nowrap;' : ''}">${getItemPriceNote(it) ? esc(getItemPriceNote(it)) : Number(it.line_total).toLocaleString()}</td>
     </tr>`
     }).join('')
     return `
@@ -1071,7 +1101,7 @@ function buildQuotePdfHtml(q, docType, invoiceData) {
     ${rows}
     <tr class="pdf-row" style="border-bottom:1px solid #e5e7eb;">
       <td colspan="6" style="padding:3px 4px;text-align:right;font-size:9px;color:#6b7280;">${L.subtotalLabel}</td>
-      <td style="padding:3px 4px;text-align:right;font-size:10px;font-weight:700;color:#1f2937;">${group.subtotal.toLocaleString()}</td>
+      <td style="padding:3px 4px;text-align:right;font-size:10px;font-weight:700;color:${group.priceNote ? '#4b5563' : '#1f2937'};${group.priceNote ? 'font-style:italic;white-space:nowrap;' : ''}">${group.priceNote ? esc(group.priceNote) : group.subtotal.toLocaleString()}</td>
     </tr>`
   }).join('')
 
@@ -1080,7 +1110,7 @@ function buildQuotePdfHtml(q, docType, invoiceData) {
     <tr class="pdf-row" style="border-bottom:1px solid #f0f0f0;">
       <td style="padding:4px 6px;color:#4b5563;font-weight:600;">${esc(categoryLetter(group.category) || '-')}</td>
       <td style="padding:4px 6px;color:#1f2937;">${esc(categoryNamePure(group.category, lang))}</td>
-      <td style="padding:4px 6px;text-align:right;color:#1f2937;">${group.subtotal.toLocaleString('zh-HK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td style="padding:4px 6px;text-align:right;color:${group.priceNote ? '#4b5563' : '#1f2937'};${group.priceNote ? 'font-style:italic;white-space:nowrap;' : ''}">${group.priceNote ? esc(group.priceNote) : group.subtotal.toLocaleString('zh-HK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
     </tr>`).join('')
 
   const discountAmount = q.discount_value ? (q.subtotal - (q.total_amount - q.tax_amount)) : 0
